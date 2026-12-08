@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WireSight — Monitor de Rede por App &amp; Site</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Toolbar -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M2 12c3-6 6-6 9 0s6 6 9 0" />
+            <circle cx="12" cy="12" r="9" opacity="0.45" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">WireSight</div>
+          <div class="brand-sub">Wireshark + Origem por App &amp; Site</div>
+        </div>
+        <span id="status-pill" class="status-pill status-idle">Parado</span>
+        <span id="runtime-badge" class="cap-badge" title="Modo de execução e UID do processo">Modo: ...</span>
+        <span id="cap-tshark" class="cap-badge" title="Disponibilidade do TShark">TShark: ...</span>
+        <span id="attribution-badge" class="cap-badge cap-neutral" title="Escopo da atribuição de processos via /proc">Atribuição: ...</span>
+      </div>
+
+      <div class="controls-group">
+        <label class="control-field" title="Interface de captura">
+          <span>Interface</span>
+          <select id="iface-select"></select>
+        </label>
+
+        <label class="control-field filter-field" title="Filtro de exibição Wireshark (-Y). Ex: tls or dns or http or tcp.port == 443">
+          <span>Filtro Wireshark</span>
+          <input id="display-filter" type="text" placeholder="Ex: tls or dns or http or tcp.port == 443" />
+        </label>
+
+        <button id="btn-start" class="btn btn-primary" type="button">Iniciar</button>
+        <button id="btn-stop" class="btn btn-danger" type="button" disabled>Parar</button>
+        <button id="btn-demo" class="btn btn-secondary" type="button" title="Simular tráfego realista para testes">Modo Demo</button>
+        <button id="btn-pcap" class="btn btn-secondary" type="button" title="Analisar arquivo .pcap ou .pcapng">Abrir PCAP</button>
+        <input id="pcap-input" type="file" accept=".pcap,.pcapng,.cap" hidden />
+
+        <div class="btn-group">
+          <button id="btn-clear" class="btn btn-ghost" type="button">Limpar</button>
+          <a class="btn btn-ghost" href="/api/export?format=json" download>JSON</a>
+          <a class="btn btn-ghost" href="/api/export?format=csv" download>CSV</a>
+        </div>
+      </div>
+    </header>
+
+    <div id="error-banner" class="error-banner hidden"></div>
+
+    <!-- KPI Strip + Bandwidth Chart -->
+    <section class="overview-band">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Pacotes Capturados</div>
+          <div id="kpi-packets" class="kpi-value">0</div>
+          <div id="kpi-buffered" class="kpi-sub">0 no buffer</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Tráfego Total</div>
+          <div id="kpi-bytes" class="kpi-value">0 B</div>
+          <div id="kpi-rate" class="kpi-sub">↓ 0 B/s · ↑ 0 B/s</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Apps Locais</div>
+          <div id="kpi-apps" class="kpi-value">0</div>
+          <div class="kpi-sub">via /proc socket</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Sites / Serviços</div>
+          <div id="kpi-sites" class="kpi-value">0</div>
+          <div class="kpi-sub">SNI · DNS · HTTP</div>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-header">
+          <span class="chart-title">Velocidade em Tempo Real (60s)</span>
+          <div class="chart-legend">
+            <span class="legend-in"><i></i>Entrada</span>
+            <span class="legend-out"><i></i>Saída</span>
+          </div>
+        </div>
+        <canvas id="traffic-chart" width="600" height="110"></canvas>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs & Active Filters -->
+    <nav class="tabs-bar">
+      <div class="tabs-left">
+        <button class="tab-btn active" data-tab="overview" type="button">Apps &amp; Sites (Origem)</button>
+        <button class="tab-btn" data-tab="packets" type="button">Pacotes (Wireshark)</button>
+        <button class="tab-btn" data-tab="flows" type="button">Conexões / Fluxos</button>
+      </div>
+      <div id="active-filters" class="active-filters"></div>
+    </nav>
+
+    <!-- Tab 1: Overview (Apps + Sites Split) -->
+    <main class="main-content">
+      <section id="tab-overview" class="tab-panel active">
+        <div class="split-grid">
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h2>De qual App local está saindo</h2>
+                <p>Mapeamento de portas locais via <code>/proc/net</code> e PIDs</p>
+              </div>
+              <span id="apps-count-badge" class="pill">0 apps</span>
+            </div>
+            <div id="apps-list" class="entity-list"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h2>Para qual Site ou Serviço vai</h2>
+                <p>Identificado por TLS/QUIC SNI, HTTP Host e DNS (comparação informativa SNI × DNS)</p>
+              </div>
+              <span id="sites-count-badge" class="pill">0 sites</span>
+            </div>
+            <div id="sites-list" class="entity-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Wireshark Packet Table -->
+      <section id="tab-packets" class="tab-panel">
+        <div class="packet-toolbar">
+          <input id="packet-search" class="search-input" type="search" placeholder="Buscar por app, site, domínio, IP, protocolo ou info..." />
+          <div class="quick-chips">
+            <button class="chip active" data-quick="" type="button">Todos</button>
+            <button class="chip" data-quick="TLS" type="button">TLS</button>
+            <button class="chip" data-quick="QUIC" type="button">QUIC</button>
+            <button class="chip" data-quick="DNS" type="button">DNS</button>
+            <button class="chip" data-quick="HTTP" type="button">HTTP</button>
+            <button class="chip" data-quick="TCP" type="button">TCP</button>
+            <button class="chip" data-quick="UDP" type="button">UDP</button>
+          </div>
+          <label class="autoscroll-toggle">
+            <input id="auto-scroll" type="checkbox" checked />
+            <span>Auto-scroll</span>
+          </label>
+        </div>
+
+        <div class="table-wrap" id="packets-scroll">
+          <table class="ws-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Hora</th>
+                <th>Dir</th>
+                <th>App Local</th>
+                <th>Site / Serviço</th>
+                <th>Origem</th>
+                <th>Destino</th>
+                <th>Protocolo</th>
+                <th>Tam.</th>
+                <th>Info</th>
+              </tr>
+            </thead>
+            <tbody id="packets-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tab 3: Flows -->
+      <section id="tab-flows" class="tab-panel">
+        <div class="table-wrap">
+          <table class="ws-table">
+            <thead>
+              <tr>
+                <th>App Local</th>
+                <th>Site / Serviço</th>
+                <th>Domínio / Hostname</th>
+                <th>Origem ID</th>
+                <th>Local ↔ Remoto</th>
+                <th>Protocolo</th>
+                <th>Pacotes</th>
+                <th>Entrada</th>
+                <th>Saída</th>
+              </tr>
+            </thead>
+            <tbody id="flows-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- Packet Inspector Drawer -->
+    <aside id="inspector-drawer" class="inspector hidden" aria-label="Detalhes do pacote">
+      <div class="inspector-head">
+        <div>
+          <strong id="insp-title">Pacote #0</strong>
+          <span id="insp-subtitle" class="insp-sub"></span>
+        </div>
+        <button id="insp-close" class="btn btn-ghost" type="button">✕ Fechar</button>
+      </div>
+      <div id="insp-body" class="inspector-body"></div>
+    </aside>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

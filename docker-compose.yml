@@ -1,0 +1,29 @@
+services:
+  wiresight:
+    build: .
+    container_name: wiresight
+    network_mode: host
+    pid: host
+    cap_add:
+      - NET_RAW
+      # SYS_PTRACE (desativado por padrão): junto com pid: host, permite inspecionar
+      # a memória e os descritores (/proc/<pid>/fd) de qualquer processo do host.
+      # Sem SYS_PTRACE, apenas processos do mesmo usuário são atribuídos.
+      # - SYS_PTRACE
+    # Nota: no-new-privileges:true NÃO é usado aqui porque PR_SET_NO_NEW_PRIVS impede
+    # que o kernel conceda a file capability cap_net_raw=eip ao /usr/bin/dumpcap no execve
+    # quando o WireSight (usuário wiresight) inicia o tshark/dumpcap como processo filho.
+    # Para compensar, todos os bits setuid/setgid são removidos da imagem no Dockerfile.
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      - HOST=127.0.0.1
+      - PORT=${PORT:-8765}
+      - DEFAULT_INTERFACE=any
+      - MAX_PACKETS=3000
+      - MAX_FLOWS=1000
+      - RESOLVE_PTR=false
+      - DEMO_MODE=${DEMO_MODE:-0}
+    # Ferramenta de captura não deve subir automaticamente a cada boot
+    restart: "no"

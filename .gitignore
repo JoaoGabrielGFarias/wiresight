@@ -1,0 +1,18 @@
+# Capturas e exports contêm tráfego real — nunca versionar
+*.pcap
+*.pcapng
+*.cap
+exports/
+wiresight-*.csv
+wiresight-*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Segredos / locais
+.env
+*.log
+.DS_Store
